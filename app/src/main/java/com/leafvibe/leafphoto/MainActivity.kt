@@ -64,7 +64,7 @@ private fun LeafPhotoScreen() {
         Scaffold(
             topBar = { CenterAlignedTopAppBar(title = { Text("LeafPhoto") }) },
             floatingActionButton = {
-                ExtendedFloatingActionButton(
+                FloatingActionButton(
                     onClick = {
                         val uri = createImageUri()
                         if (uri != null) {
@@ -73,9 +73,8 @@ private fun LeafPhotoScreen() {
                         }
                     },
                     containerColor = LeafGreen,
-                    contentColor = Color.White,
-                    text = { Text("Prendre une photo") }
-                )
+                    contentColor = Color.White
+                ) { Text("Photo +", color = Color.White) }
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
