@@ -1,4 +1,4 @@
-name: Android APK
+name: Android APK - verified build
 on:
   push:
     branches: [ main, master ]
