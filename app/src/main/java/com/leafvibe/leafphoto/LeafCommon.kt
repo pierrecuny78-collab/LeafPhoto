@@ -141,3 +141,21 @@ val LeafPalette = listOf(
     "Violet podcast" to Color(0xFF7B4B94), "Rose photo" to Color(0xFFC2547A),
     "Bleu ciel" to Color(0xFF2E7FB8), "Brun doux" to Color(0xFF9A704B)
 )
+
+/** Pagination douce : on ne compose qu'une page à la fois, la liste reste fluide même immense. */
+@Composable
+fun MoreButton(shown: Int, total: Int, calm: Boolean, onMore: () -> Unit) {
+    if (shown < total) {
+        OutlinedButton(onClick = onMore, modifier = Modifier.fillMaxWidth()) {
+            Text(if (calm) "Afficher la suite ($shown / $total) — mode calme" else "Afficher plus ($shown / $total)")
+        }
+    }
+}
+
+@Composable
+fun CalmChip(calm: Boolean, onChange: (Boolean) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !calm, onClick = { onChange(false) }, label = { Text("Fluide") })
+        FilterChip(selected = calm, onClick = { onChange(true) }, label = { Text("Mode calme (pages courtes)") })
+    }
+}

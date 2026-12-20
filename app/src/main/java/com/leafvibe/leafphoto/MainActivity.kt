@@ -23,9 +23,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -56,16 +54,18 @@ class MainActivity : ComponentActivity() {
 // Ancien format 0.1.0 : "leafphoto" / "photos" = ensemble d'URI. Relu exactement et toujours réécrit.
 private fun photoToJson(p: PhotoItem) = JSONObject().apply {
     put("uri", p.uri); put("name", p.name); put("album", p.album); put("favorite", p.favorite)
-    put("addedAt", p.addedAt); put("lastViewed", p.lastViewed); put("note", p.note)
+    put("addedAt", p.addedAt); put("lastViewed", p.lastViewed); put("note", p.note); put("tags", p.tags)
 }
 private fun photoFromJson(o: JSONObject) = PhotoItem(
     o.optString("uri"), o.optString("name"), o.optString("album", "Toutes mes photos"),
-    o.optBoolean("favorite"), o.optLong("addedAt"), o.optLong("lastViewed"), o.optString("note")
+    o.optBoolean("favorite"), o.optLong("addedAt"), o.optLong("lastViewed"), o.optString("note"), o.optString("tags")
 )
 
 /** Décodage échantillonné en arrière-plan avec petit cache : la grille reste fluide. */
 object ThumbCache {
-    private val cache = object : android.util.LruCache<String, Bitmap>(48) {}
+    private val cache = object : android.util.LruCache<String, Bitmap>(24 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
+    }
     fun load(context: Context, uri: String, maxSize: Int): Bitmap? {
         val key = "$uri@$maxSize"
         cache.get(key)?.let { return it }
@@ -133,6 +133,13 @@ private fun PhotoScreen() {
     var colorName by remember { mutableStateOf(prefs.getString("color", "Rose photo") ?: "Rose photo") }
     var showSettings by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var calm by remember { mutableStateOf(prefs.getBoolean("calm", false)) }
+    var limit by remember { mutableIntStateOf(90) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var editTags by remember { mutableStateOf("") }
+    var slideshowSeconds by remember { mutableIntStateOf(prefs.getInt("slideshowSeconds", 3)) }
+    var shuffleShow by remember { mutableStateOf(false) }
 
     fun save(list: List<PhotoItem>) {
         photos = list
@@ -179,7 +186,7 @@ private fun PhotoScreen() {
     }
     val exportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) try {
-            val root = JSONObject().put("app", "LeafPhoto").put("version", 2)
+            val root = JSONObject().put("app", "LeafPhoto").put("version", 3)
                 .put("photos", JSONArray().also { a -> photos.forEach { a.put(photoToJson(it)) } })
             context.contentResolver.openOutputStream(uri)?.use { it.write(root.toString(2).toByteArray()) }
             status = "Export JSON terminé : ${photos.size} photos (rangement seulement, pas les images)."
@@ -201,13 +208,20 @@ private fun PhotoScreen() {
         Thread {
             var message = "Retouche impossible sur cette photo."
             try {
-                val source = ThumbCache.load(context, photo.uri, 2048)
+                val source = ThumbCache.load(context, photo.uri, 1600)
                 if (source != null) {
                     val matrix = Matrix().apply {
                         if (rotation != 0f) postRotate(rotation)
                         if (flip) postScale(-1f, 1f)
                     }
-                    val transformed = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+                    val baseBitmap = when (filter) {
+                        "Carré (centre)" -> { val side = minOf(source.width, source.height)
+                            Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side) }
+                        "Petite copie (partage)" -> { val scale = 1024f / maxOf(source.width, source.height)
+                            if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).toInt().coerceAtLeast(1), (source.height * scale).toInt().coerceAtLeast(1), true) else source }
+                        else -> source
+                    }
+                    val transformed = Bitmap.createBitmap(baseBitmap, 0, 0, baseBitmap.width, baseBitmap.height, matrix, true)
                     val output = Bitmap.createBitmap(transformed.width, transformed.height, Bitmap.Config.ARGB_8888)
                     val paint = Paint().apply {
                         colorFilter = ColorMatrixColorFilter(ColorMatrix(filterMatrix(filter)))
@@ -230,13 +244,16 @@ private fun PhotoScreen() {
         }.start()
     }
 
-    val visible = filterPhotos(photos, query, album, sort)
+    val visibleAll = remember(photos, query, album, sort) { filterPhotos(photos, query, album, sort) }
+    LaunchedEffect(query, album, sort, calm) { limit = if (calm) 36 else 90 }
+    val visible = visibleAll.take(limit)
     val primary = LeafPalette.firstOrNull { it.first == colorName }?.second ?: Color(0xFFC2547A)
 
-    LaunchedEffect(slideshow, selected?.uri) {
+    LaunchedEffect(slideshow, selected?.uri, slideshowSeconds, shuffleShow) {
         if (slideshow && selected != null) {
-            delay(3000)
-            if (slideshow) selected = nextPhoto(visible, selected!!.uri, 1)
+            delay(slideshowSeconds * 1000L)
+            if (slideshow) selected = if (shuffleShow && visibleAll.isNotEmpty())
+                visibleAll[Random.nextInt(visibleAll.size)] else nextPhoto(visibleAll, selected!!.uri, 1)
         }
     }
 
@@ -249,7 +266,7 @@ private fun PhotoScreen() {
             ) {
                 item {
                     Text("🖼 Ton espace photo", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                    Text("${photos.size} photos • ${photos.count { it.favorite }} favoris • ${photos.map { it.album }.distinct().size} albums. " +
+                    Text("${photos.size} photos • ${photos.count { it.favorite }} favoris • ${duplicateUris(photos).size} doublons possibles • ${photos.map { it.album }.distinct().size} albums. " +
                         "Capture, importe, range, retouche en copie, partage.")
                 }
                 item { CrashJournalSection(context) }
@@ -267,13 +284,46 @@ private fun PhotoScreen() {
                             val pool = visible.ifEmpty { photos }
                             if (pool.isNotEmpty()) {
                                 val pick = pool[Random.nextInt(pool.size)]
-                                selected = pick; editName = displayName(pick); editNote = pick.note
+                                selected = pick; editName = displayName(pick); editNote = pick.note; editTags = pick.tags
                             } else status = "Ajoute d'abord une photo."
                         },
                         "Exporter JSON" to { exportPicker.launch("LeafPhoto.json") },
                         "Importer JSON" to { importPicker.launch(arrayOf("application/json", "text/*")) },
+                        (if (selectionMode) "Quitter la sélection (${selectedUris.size})" else "☑ Sélection multiple") to {
+                            selectionMode = !selectionMode; if (!selectionMode) selectedUris = emptySet()
+                        },
                         "Réglages" to { showSettings = !showSettings }
                     ))
+                }
+                if (selectionMode) item {
+                    ElevatedCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SectionTitle("Sélection : ${selectedUris.size} photo(s) — touche les photos pour cocher")
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Button(onClick = {
+                                    save(photos.map { if (it.uri in selectedUris) it.copy(favorite = true) else it })
+                                    status = "${selectedUris.size} photo(s) mise(s) en favoris."
+                                }, enabled = selectedUris.isNotEmpty()) { Text("★ Favoris") }
+                                OutlinedButton(onClick = {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                                            type = "image/*"
+                                            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(selectedUris.map { Uri.parse(it) }))
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(intent, "Partager les photos"))
+                                    } catch (_: Exception) { status = "Partage multiple impossible." }
+                                }, enabled = selectedUris.isNotEmpty()) { Text("Partager") }
+                                TextButton(onClick = { selectedUris = visible.map { it.uri }.toSet() }) { Text("Tout cocher (vue)") }
+                                TextButton(onClick = { selectedUris = emptySet() }) { Text("Décocher") }
+                            }
+                            Text("Ranger la sélection dans un album :", style = MaterialTheme.typography.bodySmall)
+                            ChipRow(PhotoAlbums.drop(4), "") { target ->
+                                save(photos.map { if (it.uri in selectedUris) it.copy(album = target) else it })
+                                status = "${selectedUris.size} photo(s) rangée(s) dans « $target »."
+                            }
+                        }
+                    }
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -292,7 +342,8 @@ private fun PhotoScreen() {
                                 FilterChip(selected = dark, onClick = { dark = true; prefs.edit().putBoolean("dark", true).apply() }, label = { Text("Sombre") })
                             }
                             ChipRow(LeafPalette.map { it.first }, colorName) { colorName = it; prefs.edit().putString("color", it).apply() }
-                            Text("Version 0.2.0 — « Retirer » enlève seulement de LeafPhoto, jamais le fichier de la galerie.", style = MaterialTheme.typography.bodySmall)
+                            CalmChip(calm) { calm = it; prefs.edit().putBoolean("calm", it).apply() }
+                            Text("Version 0.3.0 — « Retirer » enlève seulement de LeafPhoto, jamais le fichier de la galerie.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -303,7 +354,10 @@ private fun PhotoScreen() {
                                 var scale by remember(photo.uri) { mutableFloatStateOf(1f) }
                                 var offset by remember(photo.uri) { mutableStateOf(Offset.Zero) }
                                 Text(displayName(photo), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                                Text("${photo.album} • pince pour zoomer, glisse pour déplacer", style = MaterialTheme.typography.bodySmall)
+                                Text("${photo.album} • pince pour zoomer, glisse pour déplacer" +
+                                    if (photo.addedAt > 1) " • ajoutée le " + java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale.FRANCE).format(java.util.Date(photo.addedAt)) else "",
+                                    style = MaterialTheme.typography.bodySmall)
+                                if (tagList(photo).isNotEmpty()) Text("Étiquettes : " + tagList(photo).joinToString(", "), style = MaterialTheme.typography.bodySmall)
                                 Box(Modifier.fillMaxWidth().height(340.dp).background(Color.Black)
                                     .pointerInput(photo.uri) {
                                         detectTransformGestures { _, pan, zoom, _ ->
@@ -320,7 +374,7 @@ private fun PhotoScreen() {
                                     OutlinedButton(onClick = { selected = nextPhoto(visible, photo.uri, -1) }) { Text("◀ Précédente") }
                                     Button(onClick = {
                                         slideshow = !slideshow
-                                        status = if (slideshow) "Diaporama lancé (3 secondes par photo)." else "Diaporama arrêté."
+                                        status = if (slideshow) "Diaporama lancé ($slideshowSeconds secondes par photo)." else "Diaporama arrêté."
                                     }) { Text(if (slideshow) "Arrêter le diaporama" else "▶ Diaporama") }
                                     OutlinedButton(onClick = { selected = nextPhoto(visible, photo.uri, 1) }) { Text("Suivante ▶") }
                                 }
@@ -340,15 +394,23 @@ private fun PhotoScreen() {
                                     TextButton(onClick = { openExternal(context, photo.uri) }) { Text("Ouvrir à l'extérieur") }
                                     TextButton(onClick = { selected = null; slideshow = false }) { Text("Fermer") }
                                 }
+                                ChipRow(listOf("2 s", "3 s", "5 s", "8 s"), "$slideshowSeconds s") {
+                                    slideshowSeconds = it.substringBefore(' ').toInt()
+                                    prefs.edit().putInt("slideshowSeconds", slideshowSeconds).apply()
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    FilterChip(selected = shuffleShow, onClick = { shuffleShow = !shuffleShow }, label = { Text("Diaporama au hasard") })
+                                }
                                 SectionTitle("Ranger dans un album")
-                                ChipRow(PhotoAlbums.drop(3), photo.album) { target ->
+                                ChipRow(PhotoAlbums.drop(4), photo.album) { target ->
                                     update(photo.uri) { it.copy(album = target) }; status = "Photo rangée dans « $target »."
                                 }
                                 OutlinedTextField(editName, { editName = it }, Modifier.fillMaxWidth(), label = { Text("Nom de la photo") }, singleLine = true)
                                 OutlinedTextField(editNote, { editNote = it }, Modifier.fillMaxWidth(), label = { Text("Note personnelle") })
+                                OutlinedTextField(editTags, { editTags = it }, Modifier.fillMaxWidth(), label = { Text("Étiquettes (séparées par des virgules)") }, singleLine = true)
                                 OutlinedButton(onClick = {
-                                    update(photo.uri) { it.copy(name = editName.trim(), note = editNote.trim()) }
-                                    status = "Nom et note enregistrés."
+                                    update(photo.uri) { it.copy(name = editName.trim(), note = editNote.trim(), tags = editTags.trim()) }
+                                    status = "Nom, note et étiquettes enregistrés."
                                 }) { Text("Enregistrer nom et note") }
                                 SectionTitle("Retoucher (crée une copie, original intact)")
                                 ChipRow(PhotoFilters, "Original") { filter -> retouch(photo, filter, 0f, false) }
@@ -356,6 +418,8 @@ private fun PhotoScreen() {
                                     OutlinedButton(onClick = { retouch(photo, "Original", 90f, false) }, enabled = !busy) { Text("Pivoter 90°") }
                                     OutlinedButton(onClick = { retouch(photo, "Original", -90f, false) }, enabled = !busy) { Text("Pivoter -90°") }
                                     OutlinedButton(onClick = { retouch(photo, "Original", 0f, true) }, enabled = !busy) { Text("Miroir") }
+                                    OutlinedButton(onClick = { retouch(photo, "Carré (centre)", 0f, false) }, enabled = !busy) { Text("Carré") }
+                                    OutlinedButton(onClick = { retouch(photo, "Petite copie (partage)", 0f, false) }, enabled = !busy) { Text("Petite copie") }
                                 }
                                 TextButton(onClick = {
                                     save(photos.filterNot { it.uri == photo.uri }); selected = null
@@ -365,32 +429,34 @@ private fun PhotoScreen() {
                         }
                     }
                 }
-                item { SectionTitle("Bibliothèque (${visible.size})") }
+                item { SectionTitle("Bibliothèque (${visible.size} / ${visibleAll.size})") }
                 if (visible.isEmpty()) item {
                     Text("Aucune photo dans cette vue. Prends une photo ou importe-en depuis le téléphone.")
                 }
-                item {
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(columns),
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 1400.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(visible, key = { it.uri }) { photo ->
-                            ElevatedCard(Modifier.clickable {
-                                selected = photo; editName = displayName(photo); editNote = photo.note
-                                update(photo.uri) { it.copy(lastViewed = System.currentTimeMillis()) }
+                // Grille en rangées recyclées par la liste principale (plus de grille imbriquée : défilement fluide)
+                items(visible.chunked(columns), key = { row -> row.joinToString("|") { it.uri } }) { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { photo ->
+                            ElevatedCard(Modifier.weight(1f).clickable {
+                                if (selectionMode) {
+                                    selectedUris = if (photo.uri in selectedUris) selectedUris - photo.uri else selectedUris + photo.uri
+                                } else {
+                                    selected = photo; editName = displayName(photo); editNote = photo.note; editTags = photo.tags
+                                    update(photo.uri) { it.copy(lastViewed = System.currentTimeMillis()) }
+                                }
                             }) {
                                 Column {
-                                    PhotoImage(photo.uri, 420, Modifier.fillMaxWidth().height(120.dp))
-                                    Text((if (photo.favorite) "★ " else "") + displayName(photo),
+                                    PhotoImage(photo.uri, 360, Modifier.fillMaxWidth().height(120.dp))
+                                    Text((if (selectionMode && photo.uri in selectedUris) "☑ " else if (photo.favorite) "★ " else "") + displayName(photo),
                                         style = MaterialTheme.typography.bodySmall, maxLines = 1,
                                         modifier = Modifier.padding(6.dp))
                                 }
                             }
                         }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
+                item { MoreButton(visible.size, visibleAll.size, calm) { limit += if (calm) 36 else 90 } }
                 item { Text(status, style = MaterialTheme.typography.bodySmall) }
             }
         }

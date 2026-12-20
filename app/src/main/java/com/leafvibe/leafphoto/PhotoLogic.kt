@@ -3,13 +3,14 @@ package com.leafvibe.leafphoto
 data class PhotoItem(
     val uri: String, val name: String = "", val album: String = "Toutes mes photos",
     val favorite: Boolean = false, val addedAt: Long = 0L, val lastViewed: Long = 0L,
-    val note: String = ""
+    val note: String = "", val tags: String = ""
 )
 
-val PhotoAlbums = listOf("Toutes", "Favoris", "Récents", "Toutes mes photos", "Famille", "Voyages",
-    "Nature", "Animaux", "Repas", "Travail", "Captures", "Retouchées", "À trier")
+val PhotoAlbums = listOf("Toutes", "Favoris", "Récents", "Doublons possibles", "Toutes mes photos", "Famille", "Voyages",
+    "Nature", "Animaux", "Repas", "Travail", "Maison", "Sport", "Anniversaires", "Documents", "Art", "Nuit", "Captures", "Retouchées", "À trier")
 
-val PhotoFilters = listOf("Original", "Noir et blanc", "Sépia", "Chaud", "Froid", "Contraste", "Négatif")
+val PhotoFilters = listOf("Original", "Noir et blanc", "Sépia", "Chaud", "Froid", "Contraste", "Négatif",
+    "Vintage", "Doux", "Éclatant", "Bleu nuit", "Rosé", "Plus clair", "Plus sombre")
 
 fun displayName(photo: PhotoItem): String =
     photo.name.ifBlank { photo.uri.substringAfterLast('/').substringBeforeLast('.').ifBlank { "Photo" } }
@@ -20,9 +21,10 @@ fun filterPhotos(photos: List<PhotoItem>, query: String, album: String, sort: St
             "Toutes" -> true
             "Favoris" -> photo.favorite
             "Récents" -> photo.lastViewed > 0
+            "Doublons possibles" -> photo.uri in duplicateUris(photos)
             else -> photo.album == album
         }
-        inAlbum && matchesQuery(query, displayName(photo), photo.album, photo.note)
+        inAlbum && matchesQuery(query, displayName(photo), photo.album, photo.note, photo.tags)
     }
     return when (sort) {
         "Nom" -> filtered.sortedBy { normalizeText(displayName(it)) }
@@ -58,6 +60,27 @@ fun filterMatrix(filter: String): FloatArray = when (filter) {
     "Négatif" -> floatArrayOf(
         -1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f,
         0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)
+    "Vintage" -> floatArrayOf(
+        0.9f, 0.25f, 0.05f, 0f, 12f, 0.2f, 0.85f, 0.1f, 0f, 8f,
+        0.1f, 0.25f, 0.75f, 0f, -6f, 0f, 0f, 0f, 1f, 0f)
+    "Doux" -> floatArrayOf(
+        0.92f, 0f, 0f, 0f, 18f, 0f, 0.92f, 0f, 0f, 18f,
+        0f, 0f, 0.92f, 0f, 18f, 0f, 0f, 0f, 1f, 0f)
+    "Éclatant" -> floatArrayOf(
+        1.35f, -0.15f, 0f, 0f, -18f, -0.1f, 1.3f, -0.1f, 0f, -14f,
+        0f, -0.15f, 1.35f, 0f, -18f, 0f, 0f, 0f, 1f, 0f)
+    "Bleu nuit" -> floatArrayOf(
+        0.55f, 0f, 0.1f, 0f, -12f, 0f, 0.7f, 0.15f, 0f, -8f,
+        0f, 0.1f, 1.25f, 0f, 14f, 0f, 0f, 0f, 1f, 0f)
+    "Rosé" -> floatArrayOf(
+        1.18f, 0.05f, 0f, 0f, 14f, 0f, 0.88f, 0.05f, 0f, 6f,
+        0f, 0.05f, 0.95f, 0f, 10f, 0f, 0f, 0f, 1f, 0f)
+    "Plus clair" -> floatArrayOf(
+        1.08f, 0f, 0f, 0f, 34f, 0f, 1.08f, 0f, 0f, 34f,
+        0f, 0f, 1.08f, 0f, 34f, 0f, 0f, 0f, 1f, 0f)
+    "Plus sombre" -> floatArrayOf(
+        0.82f, 0f, 0f, 0f, -18f, 0f, 0.82f, 0f, 0f, -18f,
+        0f, 0f, 0.82f, 0f, -18f, 0f, 0f, 0f, 1f, 0f)
     else -> floatArrayOf(
         1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f,
         0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f)
@@ -69,3 +92,14 @@ fun nextPhoto(photos: List<PhotoItem>, currentUri: String, step: Int): PhotoItem
     if (idx < 0) return photos.first()
     return photos[(idx + step).mod(photos.size)]
 }
+
+/** Mêmes noms d'affichage = doublons possibles (on ne supprime jamais tout seul). */
+fun duplicateUris(photos: List<PhotoItem>): Set<String> =
+    photos.groupBy { normalizeText(displayName(it)) }
+        .filterValues { it.size > 1 }.values.flatten().map { it.uri }.toSet()
+
+fun albumCounts(photos: List<PhotoItem>): Map<String, Int> =
+    photos.groupingBy { it.album }.eachCount()
+
+fun tagList(photo: PhotoItem): List<String> =
+    photo.tags.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
