@@ -1,17 +1,13 @@
 # LeafPhoto
 
-Application Android native Kotlin + Jetpack Compose.
+Galerie personnelle : capture, albums, favoris, visionneuse et retouche en copie — tout visible dès l'entrée.
 
-## Première version
-- Capture d'une photo en utilisant l'application appareil photo du téléphone.
-- Enregistrement dans Pictures/LeafPhoto.
-- Bibliothèque locale des photos capturées et retrait de la liste LeafPhoto.
-- Interface Material 3 aux tons verts et bruns.
+## Version 0.2.0
+- Capture par l'appareil photo du téléphone (Pictures/LeafPhoto) et import multiple.
+- Albums (famille, voyages, animaux, retouchées…), favoris, récents, recherche, tris, grille 2 à 4 colonnes.
+- Visionneuse plein écran : zoom au pincement, précédente/suivante, diaporama, photo au hasard, partage.
+- Retouche en copie (Pictures/LeafPhotoRetouche) : filtres noir et blanc, sépia, chaud, froid, contraste, négatif, rotation, miroir. L'original n'est jamais modifié.
+- Nom et note par photo, export/import JSON du rangement, journal de crash, thème et couleur au choix.
+- Ancienne liste `leafphoto`/`photos` relue exactement et toujours réécrite ; « Retirer » ne supprime jamais le fichier.
 
-## Compilation
-GitHub Actions construit un APK debug avec JDK 17 et Android SDK.
-
-## Prochaines évolutions
-Aperçu caméra intégré, albums, favoris, recherche, retouche photo, filtres, export et partage.
-
-Icône Leaf verte et blanche ajoutée à l'application.
+Installation : par-dessus l'ancienne version, sans désinstaller.
